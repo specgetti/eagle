@@ -86,6 +86,66 @@ export interface ModelReport {
   usage_by_model: ModelTokens[];
 }
 
+export type JiraDepth = "ticket" | "ancestors";
+
+export interface JiraRequest {
+  /** Issue keys (PROJ-12) or issue URLs. */
+  refs: string[];
+  depth?: JiraDepth;
+  comments?: boolean;
+}
+
+export interface JiraRequestOut {
+  refs: { site_id: number; key: string }[];
+  depth: JiraDepth;
+  comments: boolean;
+}
+
+export interface JiraIssueItem {
+  key: string;
+  url: string;
+  /** "requested", or "parent of KEY". */
+  relation: string;
+  title: string | null;
+  type: string | null;
+  status: string | null;
+  chars: number;
+}
+
+/** What was fetched from Jira for a review. */
+export interface JiraContextSummary {
+  issues: JiraIssueItem[];
+  warnings: string[];
+  truncated: boolean;
+  chars: number;
+}
+
+export interface JiraSiteIn {
+  url: string;
+  email: string;
+  /** Required when adding; null keeps the stored token. */
+  token?: string | null;
+  token_expires_on?: string | null;
+}
+
+export interface JiraSite {
+  id: number;
+  url: string;
+  email: string;
+  token_expires_on: string | null;
+  created_at: string;
+}
+
+export interface JiraSiteTestResult {
+  account: string;
+  /** "site" (classic token) or "gateway" (scoped token through api.atlassian.com). */
+  api: "site" | "gateway";
+  fields: Record<string, string | null>;
+  issue_key: string | null;
+  issue_title: string | null;
+  issue_error: string | null;
+}
+
 export interface Review {
   id: number;
   pr_url: string;
@@ -108,6 +168,9 @@ export interface Review {
   /** A response came from a model other than the requested one. */
   model_mismatch: boolean;
   post_comment: boolean;
+  /** Optional for older backends. */
+  jira_request?: JiraRequestOut | null;
+  jira_context?: JiraContextSummary | null;
   status: ReviewStatus;
   summary: string | null;
   verdict: string | null;
@@ -140,6 +203,7 @@ export interface ReviewCreate {
   model?: string | null;
   custom_prompt?: string | null;
   post_comment?: boolean | null;
+  jira?: JiraRequest | null;
 }
 
 export interface ReviewQuery {
@@ -468,6 +532,8 @@ export const api = {
   getReview: (id: number) => request<ReviewDetail>("GET", `/reviews/${id}`),
   cancelReview: (id: number) => request<ReviewDetail>("POST", `/reviews/${id}/cancel`),
   rerunReview: (id: number) => request<ReviewDetail>("POST", `/reviews/${id}/rerun`),
+  jiraContext: (id: number) =>
+    request<{ text: string | null }>("GET", `/reviews/${id}/jira-context`),
 
   // Settings and agents
   getSettings: () => request<PlatformSettings>("GET", "/settings"),
@@ -499,6 +565,16 @@ export const api = {
   createGitHost: (body: GitHostIn) => request<GitHost>("POST", "/git-hosts", body),
   updateGitHost: (id: number, body: GitHostIn) => request<GitHost>("PUT", `/git-hosts/${id}`, body),
   deleteGitHost: (id: number) => request<void>("DELETE", `/git-hosts/${id}`),
+
+  // Jira
+  availableJiraSites: () => request<{ id: number; url: string }[]>("GET", "/jira/sites"),
+  listJiraSites: () => request<JiraSite[]>("GET", "/jira-sites"),
+  createJiraSite: (body: JiraSiteIn) => request<JiraSite>("POST", "/jira-sites", body),
+  updateJiraSite: (id: number, body: JiraSiteIn) =>
+    request<JiraSite>("PUT", `/jira-sites/${id}`, body),
+  deleteJiraSite: (id: number) => request<void>("DELETE", `/jira-sites/${id}`),
+  testJiraSite: (id: number, issue_key?: string | null) =>
+    request<JiraSiteTestResult>("POST", `/jira-sites/${id}/test`, { issue_key: issue_key || null }),
 
   // Notifications
   listChannels: () => request<Channel[]>("GET", "/notifications"),

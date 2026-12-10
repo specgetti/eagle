@@ -11,11 +11,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from eagle.config import Settings
 from eagle.github import GitHubClient, default_api_url
+from eagle.jira import SiteRef, parse_ref
 from eagle.models import (
     AgentConfig,
     AgentKind,
     AppSetting,
     GitHost,
+    JiraSite,
     RepoSetting,
     Review,
     ReviewStatus,
@@ -111,6 +113,22 @@ async def resolve_review_options(
         )
         post_comment = repo_choice if repo_choice is not None else platform.post_comment_default
     return agent, model, model_source, post_comment
+
+
+async def resolve_jira_request(db: AsyncSession, request: Any) -> dict[str, Any] | None:
+    """Check a JiraRequestIn and store it as {"refs": [{"site_id", "key"}], ...}.
+
+    Raises ValueError (JiraRefError) for a reference that is not a known site's issue.
+    """
+    if request is None:
+        return None
+    sites = [SiteRef(s.id, s.url) for s in await db.scalars(select(JiraSite).order_by(JiraSite.id))]
+    refs: list[dict[str, Any]] = []
+    for ref in request.refs:
+        site_id, key = parse_ref(ref, sites)
+        if {"site_id": site_id, "key": key} not in refs:
+            refs.append({"site_id": site_id, "key": key})
+    return {"refs": refs, "depth": request.depth, "comments": request.comments}
 
 
 async def allowed_git_hosts(db: AsyncSession, settings: Settings) -> list[str]:

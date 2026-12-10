@@ -126,3 +126,27 @@ export function stringValue(value: unknown): string {
   if (Array.isArray(value)) return value.join(", ");
   return String(value);
 }
+
+export const TOKEN_EXPIRY_WARNING_DAYS = 14;
+
+/**
+ * Where a token stands, from its "YYYY-MM-DD" expiry date (in the viewer's calendar):
+ * "expired", "soon" (within TOKEN_EXPIRY_WARNING_DAYS), "ok", or "unknown" without a date.
+ */
+export function tokenExpiry(
+  expiresOn: string | null | undefined,
+  now: Date = new Date(),
+): { state: "expired" | "soon" | "ok" | "unknown"; days: number | null } {
+  const match = expiresOn ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(expiresOn) : null;
+  if (!match) return { state: "unknown", days: null };
+  const end = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const days = Math.round((end.getTime() - today.getTime()) / 86_400_000);
+  if (days < 0) return { state: "expired", days };
+  return { state: days <= TOKEN_EXPIRY_WARNING_DAYS ? "soon" : "ok", days };
+}
+
+/** Split pasted Jira keys or URLs on commas, spaces and new lines. */
+export function splitJiraRefs(value: string): string[] {
+  return Array.from(new Set(value.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean)));
+}

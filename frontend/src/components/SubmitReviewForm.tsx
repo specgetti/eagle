@@ -6,6 +6,7 @@ import {
   Card,
   CardBody,
   CardTitle,
+  Checkbox,
   Form,
   FormGroup,
   FormHelperText,
@@ -20,9 +21,9 @@ import {
   TextInput,
 } from "@patternfly/react-core";
 import ExclamationTriangleIcon from "@patternfly/react-icons/dist/esm/icons/exclamation-triangle-icon";
-import { AgentKind, api, errorMessage, ReviewCreate, ReviewDetail } from "../api";
+import { AgentKind, api, errorMessage, JiraDepth, ReviewCreate, ReviewDetail } from "../api";
 import { useAsync } from "../hooks";
-import { AGENT_LABELS, fromTriState, TriState } from "../utils";
+import { AGENT_LABELS, fromTriState, splitJiraRefs, TriState } from "../utils";
 import { TriStateSelect } from "./TriStateSelect";
 
 export const CUSTOM_PROMPT_MAX = 8000;
@@ -33,6 +34,11 @@ interface Props {
 
 export function SubmitReviewForm({ onSubmitted }: Props) {
   const options = useAsync(() => api.reviewOptions(), []);
+  // Older backends have no Jira endpoint: treat that as "no Jira site".
+  const jiraSites = useAsync(() => api.availableJiraSites().catch(() => []), []);
+  const [jiraRefs, setJiraRefs] = useState("");
+  const [jiraDepth, setJiraDepth] = useState<JiraDepth>("ancestors");
+  const [jiraComments, setJiraComments] = useState(true);
   const [prUrl, setPrUrl] = useState("");
   const [agent, setAgent] = useState<AgentKind | "">("");
   const [model, setModel] = useState("");
@@ -44,6 +50,8 @@ export function SubmitReviewForm({ onSubmitted }: Props) {
   const agents = options.data ?? [];
   const selected = agents.find((o) => o.agent === agent);
   const noAgents = options.data !== undefined && agents.length === 0;
+  const jiraEnabled = (jiraSites.data ?? []).length > 0;
+  const refs = splitJiraRefs(jiraRefs);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -54,6 +62,9 @@ export function SubmitReviewForm({ onSubmitted }: Props) {
       model: model.trim() || null,
       custom_prompt: customPrompt.trim() || null,
       post_comment: fromTriState(postComment),
+      ...(jiraEnabled && refs.length > 0
+        ? { jira: { refs, depth: jiraDepth, comments: jiraComments } }
+        : {}),
     };
     setBusy(true);
     try {
@@ -62,6 +73,7 @@ export function SubmitReviewForm({ onSubmitted }: Props) {
       setCustomPrompt("");
       setModel("");
       setPostComment("default");
+      setJiraRefs("");
       onSubmitted(review);
     } catch (err) {
       setError(errorMessage(err, "Submit failed"));
@@ -188,6 +200,56 @@ export function SubmitReviewForm({ onSubmitted }: Props) {
                 />
               </FormGroup>
             </GridItem>
+            {jiraEnabled && (
+              <>
+                <GridItem md={12} lg={6}>
+                  <FormGroup label="Jira issues (optional)" fieldId="review-jira">
+                    <TextInput
+                      id="review-jira"
+                      value={jiraRefs}
+                      placeholder="RHAIENG-123, or an issue URL"
+                      onChange={(_e, v) => setJiraRefs(v)}
+                    />
+                    <FormHelperText>
+                      <HelperText>
+                        <HelperTextItem>
+                          Issue keys or links, separated by commas or spaces (up to 10). The
+                          reviewer checks the PR against their description and acceptance
+                          criteria.
+                        </HelperTextItem>
+                      </HelperText>
+                    </FormHelperText>
+                  </FormGroup>
+                </GridItem>
+                <GridItem md={6} lg={3}>
+                  <FormGroup label="Jira depth" fieldId="review-jira-depth">
+                    <FormSelect
+                      id="review-jira-depth"
+                      value={jiraDepth}
+                      isDisabled={refs.length === 0}
+                      onChange={(_e, v) => setJiraDepth(v as JiraDepth)}
+                    >
+                      <FormSelectOption
+                        value="ancestors"
+                        label="These issues and their parents (epic, feature)"
+                      />
+                      <FormSelectOption value="ticket" label="Only these issues" />
+                    </FormSelect>
+                  </FormGroup>
+                </GridItem>
+                <GridItem md={6} lg={3}>
+                  <FormGroup label="Jira comments" fieldId="review-jira-comments">
+                    <Checkbox
+                      id="review-jira-comments"
+                      label="Include the latest 5 comments"
+                      isChecked={jiraComments}
+                      isDisabled={refs.length === 0}
+                      onChange={(_e, v) => setJiraComments(v)}
+                    />
+                  </FormGroup>
+                </GridItem>
+              </>
+            )}
             <GridItem span={12}>
               <FormGroup
                 label="Additional context for the reviewer (optional)"

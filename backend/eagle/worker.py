@@ -21,11 +21,13 @@ from eagle.config import Settings
 from eagle.credentials import resolve
 from eagle.executors.base import Executor, RunSpec
 from eagle.github import GitHubError, PullRequestRef
+from eagle.jira import SiteCredentials, build_context
 from eagle.models import (
     ACTIVE_REVIEW_STATUSES,
     TERMINAL_REVIEW_STATUSES,
     AgentConfig,
     InferenceCredential,
+    JiraSite,
     NotificationChannel,
     Review,
     ReviewStatus,
@@ -173,6 +175,7 @@ class Worker:
             review.base_ref = info.base_ref
 
             repo_settings = await matching_repo_settings(db, review.repo)
+            jira_text = await self._jira_context(db, review) if review.jira_request else None
             prompt = build_prompt(
                 PromptContext(
                     repo=review.repo,
@@ -184,6 +187,7 @@ class Worker:
                     repo_instructions=[r.instructions for r in repo_settings if r.instructions],
                     custom_prompt=review.custom_prompt,
                     since_sha=review.since_sha,
+                    jira_context=jira_text,
                 )
             )
 
@@ -235,6 +239,43 @@ class Worker:
             await self._executor.cleanup(ref)
             return
         logger.info("Started review %s (%s) as %s", review_id, started, ref)
+
+    async def _jira_context(self, db, review: Review) -> str | None:
+        """Fetch the linked Jira issues. Problems become warnings; the review still runs."""
+        request = review.jira_request or {}
+        refs = [(r["site_id"], r["key"]) for r in request.get("refs", [])]
+        try:
+            rows = await db.scalars(
+                select(JiraSite).where(JiraSite.id.in_({site_id for site_id, _ in refs}))
+            )
+            sites = {
+                s.id: SiteCredentials(s.id, s.url, s.email, self._box.decrypt(s.encrypted_token))
+                for s in rows
+            }
+            ctx = await build_context(
+                sites,
+                refs,
+                depth=request.get("depth", "ancestors"),
+                comments=request.get("comments", True),
+                transport=self._transport,
+            )
+            summary = ctx.summary()
+            text = ctx.text or None
+        except Exception as exc:  # never fail the review over its context
+            logger.exception("Could not load Jira context for review %s", review.id)
+            summary = {"issues": [], "warnings": [f"Could not load Jira context: {exc}"]}
+            summary |= {"truncated": False, "chars": 0}
+            text = None
+
+        review.jira_context = summary
+        review.jira_context_text = text
+        keys = ", ".join(i["key"] for i in summary["issues"]) or "none"
+        logger.info(
+            "Jira context for review %s: %s (%s characters)", review.id, keys, summary["chars"]
+        )
+        for warning in summary["warnings"]:
+            logger.warning("Jira context for review %s: %s", review.id, warning)
+        return text
 
     # Reap
 
@@ -461,6 +502,7 @@ class Worker:
                 model_source=template.model_source,
                 custom_prompt=template.custom_prompt,
                 post_comment=template.post_comment,
+                jira_request=template.jira_request,
                 status=ReviewStatus.QUEUED,
             )
         )

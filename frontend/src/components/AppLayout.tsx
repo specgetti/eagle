@@ -37,6 +37,7 @@ export const ADMIN_LINKS = [
   { to: "/admin/credentials", label: "Credentials" },
   { to: "/admin/repositories", label: "Repositories" },
   { to: "/admin/git-hosts", label: "Git hosts" },
+  { to: "/admin/jira", label: "Jira" },
   { to: "/admin/notifications", label: "Notifications" },
   { to: "/admin/settings", label: "Settings" },
   { to: "/admin/api-tokens", label: "API tokens" },

@@ -17,6 +17,7 @@ from eagle.models import (
 )
 from eagle.schemas import (
     AgentOption,
+    JiraContextText,
     ReviewCreate,
     ReviewDetail,
     ReviewOut,
@@ -27,6 +28,7 @@ from eagle.services import (
     ReviewOptionsError,
     allowed_git_hosts,
     apply_result,
+    resolve_jira_request,
     resolve_review_options,
     token_matches,
     track_pr,
@@ -114,6 +116,7 @@ async def create_review(
         agent, model, model_source, post_comment = await resolve_review_options(
             db, ref.full_name, body.agent, body.model, body.post_comment
         )
+        jira_request = await resolve_jira_request(db, body.jira)
     except (ValueError, ReviewOptionsError) as exc:
         raise HTTPException(422, str(exc)) from exc
 
@@ -129,6 +132,7 @@ async def create_review(
         model_source=model_source,
         custom_prompt=body.custom_prompt,
         post_comment=post_comment,
+        jira_request=jira_request,
         status=ReviewStatus.QUEUED,
     )
     db.add(review)
@@ -143,6 +147,7 @@ async def create_review(
             "model": model,
             "model_source": model_source,
             "has_custom_prompt": body.custom_prompt is not None,
+            "jira_issues": [r["key"] for r in jira_request["refs"]] if jira_request else None,
         },
     )
     await db.commit()
@@ -152,6 +157,15 @@ async def create_review(
 @router.get("/{review_id}", response_model=ReviewDetail)
 async def get_review(review_id: int, _: CurrentUser, db: DbSession) -> ReviewDetail:
     return await _detail(db, await _get_or_404(db, review_id))
+
+
+@router.get("/{review_id}/jira-context", response_model=JiraContextText)
+async def get_jira_context(review_id: int, _: CurrentUser, db: DbSession) -> JiraContextText:
+    """The exact Jira text that was added to the review prompt."""
+    text = await db.scalar(select(Review.jira_context_text).where(Review.id == review_id))
+    if text is None and await db.get(Review, review_id) is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Review not found")
+    return JiraContextText(text=text)
 
 
 @router.post("/{review_id}/cancel", response_model=ReviewDetail)
@@ -198,6 +212,7 @@ async def rerun_review(review_id: int, user: SubmitterUser, db: DbSession) -> Re
         model_source=original.model_source,
         custom_prompt=original.custom_prompt,
         post_comment=original.post_comment,
+        jira_request=original.jira_request,
         status=ReviewStatus.QUEUED,
     )
     db.add(review)
