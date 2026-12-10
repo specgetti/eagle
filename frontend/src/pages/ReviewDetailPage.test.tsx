@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { ModelReport, ReviewDetail } from "../api";
 import { makeUser, mockFetch, renderApp } from "../test/utils";
 
@@ -88,5 +89,72 @@ describe("ReviewDetailPage models", () => {
     expect(await screen.findByText("glm-5-20260101 (3 responses, 10 in / 5 out)")).toBeInTheDocument();
     expect(screen.queryByText(/not requested/)).not.toBeInTheDocument();
     expect(screen.queryByText("Usage by model (per the agent)")).not.toBeInTheDocument();
+  });
+});
+
+describe("ReviewDetailPage Jira context", () => {
+  it("lists the fetched issues, warnings, and loads the text on demand", async () => {
+    const user = userEvent.setup();
+    const { calls } = mockFetch({
+      "GET /auth/me": () => makeUser({ role: "member" }),
+      "GET /auth/config": () => ({ local_login_enabled: true, oidc_enabled: false }),
+      "GET /reviews/7": () => ({
+        status: 200,
+        body: review({
+          jira_request: {
+            refs: [{ site_id: 1, key: "RHAIENG-123" }],
+            depth: "ancestors",
+            comments: true,
+          },
+          jira_context: {
+            issues: [
+              {
+                key: "RHAIENG-123",
+                url: "https://acme.atlassian.net/browse/RHAIENG-123",
+                relation: "requested",
+                title: "Add widget support",
+                type: "Story",
+                status: "In Progress",
+                chars: 900,
+              },
+              {
+                key: "STRAT-1",
+                url: "https://acme.atlassian.net/browse/STRAT-1",
+                relation: "parent of RHAIENG-123",
+                title: "Model serving",
+                type: "Feature",
+                status: "New",
+                chars: 400,
+              },
+            ],
+            warnings: ["RHAIENG-10 does not exist, or the Jira account cannot see it"],
+            truncated: false,
+            chars: 1302,
+          },
+        }),
+      }),
+      "GET /reviews/7/jira-context": () => ({ text: "## RHAIENG-123: Add widget support" }),
+    });
+    renderApp("/reviews/7");
+
+    expect(await screen.findByText("Jira context")).toBeInTheDocument();
+    expect(screen.getByText("2 issues, 1k characters")).toBeInTheDocument();
+    expect(screen.getByText(/Requested: RHAIENG-123, with their parent issues/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /STRAT-1/ })).toHaveAttribute(
+      "href",
+      "https://acme.atlassian.net/browse/STRAT-1",
+    );
+    expect(screen.getByText("parent of RHAIENG-123")).toBeInTheDocument();
+    expect(screen.getByText(/cannot see it/)).toBeInTheDocument();
+
+    expect(calls.some((c) => c.path === "/reviews/7/jira-context")).toBe(false);
+    await user.click(screen.getByRole("button", { name: "Show the text given to the agent" }));
+    expect(await screen.findByText("## RHAIENG-123: Add widget support")).toBeInTheDocument();
+  });
+
+  it("shows nothing for reviews without Jira issues", async () => {
+    show(review({}));
+    await screen.findByText("Fix the widget");
+    expect(screen.queryByText("Jira context")).not.toBeInTheDocument();
   });
 });

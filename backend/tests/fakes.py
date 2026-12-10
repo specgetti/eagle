@@ -1,5 +1,6 @@
-"""Fake external services: GitHub API, Slack and SMTP. No network access in tests."""
+"""Fake external services: GitHub API, Jira, Slack and SMTP. No network access in tests."""
 
+import base64
 import json
 import re
 import subprocess
@@ -13,6 +14,115 @@ from typing import Any
 import httpx
 
 
+def adf(*paragraphs: str) -> dict[str, Any]:
+    """Jira Cloud rich text with one paragraph per argument."""
+    return {
+        "type": "doc",
+        "version": 1,
+        "content": [
+            {"type": "paragraph", "content": [{"type": "text", "text": p}]} for p in paragraphs
+        ],
+    }
+
+
+@dataclass
+class FakeJira:
+    """Jira Cloud at https://acme.atlassian.net. A classic token works against the site;
+    a token in `scoped_tokens` only works through the api.atlassian.com gateway."""
+
+    site: str = "acme.atlassian.net"
+    cloud_id: str = "cloud-123"
+    email: str = "bot@example.com"
+    tokens: set[str] = field(default_factory=lambda: {"classic-token"})
+    scoped_tokens: set[str] = field(default_factory=set)
+    issues: dict[str, dict[str, Any]] = field(default_factory=dict)
+    comments: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    hidden: set[str] = field(default_factory=set)
+    hosts: list[str] = field(default_factory=list)  # host of every request, in order
+    fields: list[dict[str, Any]] = field(
+        default_factory=lambda: [
+            {"id": "summary", "name": "Summary"},
+            {"id": "customfield_10500", "name": "Acceptance Criteria"},
+            {"id": "customfield_10600", "name": "Parent Link"},
+        ]
+    )
+
+    def add_issue(
+        self,
+        key: str,
+        summary: str,
+        *,
+        type: str = "Story",
+        status: str = "In Progress",
+        description: str | None = None,
+        criteria: str | None = None,
+        parent: str | None = None,
+        parent_link: str | None = None,
+    ) -> None:
+        fields: dict[str, Any] = {
+            "summary": summary,
+            "issuetype": {"name": type},
+            "status": {"name": status},
+            "priority": {"name": "Major"},
+            "description": adf(description) if description else None,
+            "labels": [],
+        }
+        if criteria:
+            fields["customfield_10500"] = adf(criteria)
+        if parent:
+            fields["parent"] = {"key": parent, "fields": {"summary": "..."}}
+        if parent_link:
+            fields["customfield_10600"] = {"data": {"key": parent_link}}
+        self.issues[key] = {"key": key, "fields": fields}
+
+    def _authorized(self, request: httpx.Request, gateway: bool) -> bool:
+        auth = request.headers.get("authorization", "")
+        if not auth.startswith("Basic "):
+            return False
+        email, _, token = base64.b64decode(auth[6:]).decode().partition(":")
+        if email != self.email:
+            return False
+        return token in (self.scoped_tokens if gateway else self.tokens) or (
+            gateway and token in self.tokens
+        )
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        url = request.url
+        self.hosts.append(url.host)
+        path = url.path
+        gateway = url.host == "api.atlassian.com"
+        if gateway:
+            prefix = f"/ex/jira/{self.cloud_id}"
+            if not path.startswith(prefix):
+                return httpx.Response(404, json={"message": "unknown cloud id"})
+            path = path.removeprefix(prefix)
+        elif url.host != self.site:
+            return httpx.Response(404, text="unknown site")
+        elif path == "/_edge/tenant_info":
+            return httpx.Response(200, json={"cloudId": self.cloud_id})
+
+        if not self._authorized(request, gateway):
+            return httpx.Response(401, json={"errorMessages": ["Unauthorized"]})
+        if path == "/rest/api/3/myself":
+            return httpx.Response(200, json={"displayName": "Eagle Bot", "accountId": "a1"})
+        if path == "/rest/api/3/field":
+            return httpx.Response(200, json=self.fields)
+        if m := re.fullmatch(r"/rest/api/3/issue/([A-Z0-9_]+-\d+)(/comment)?", path):
+            key = m[1]
+            if key not in self.issues or key in self.hidden:
+                return httpx.Response(404, json={"errorMessages": ["Issue does not exist"]})
+            if m[2]:
+                notes = self.comments.get(key, [])
+                limit = int(url.params.get("maxResults", 50))
+                return httpx.Response(200, json={"comments": list(reversed(notes))[:limit]})
+            return httpx.Response(200, json=self.issues[key])
+        return httpx.Response(404, json={"errorMessages": [f"unhandled {path}"]})
+
+    @property
+    def transport(self) -> httpx.MockTransport:
+        return httpx.MockTransport(self.handler)
+
+
 @dataclass
 class FakeGitHub:
     pulls: dict[tuple[str, str, int], dict[str, Any]] = field(default_factory=dict)
@@ -21,6 +131,7 @@ class FakeGitHub:
     requests: list[httpx.Request] = field(default_factory=list)
     fail_comments: bool = False
     slack_ok: bool = True
+    jira: FakeJira = field(default_factory=FakeJira)
 
     def add_pull(
         self,
@@ -51,6 +162,8 @@ class FakeGitHub:
     def handler(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
         url = request.url
+        if url.host.endswith("atlassian.net") or url.host == "api.atlassian.com":
+            return self.jira.handler(request)
         if url.host in ("hooks.slack.com",):
             self.slack_messages.append({"webhook": str(url), **json.loads(request.content)})
             return httpx.Response(200 if self.slack_ok else 500, text="ok")

@@ -23,6 +23,7 @@ import ExternalLinkAltIcon from "@patternfly/react-icons/dist/esm/icons/external
 import { api, ApiError, errorMessage } from "../api";
 import { can, useUser } from "../auth";
 import { ConfirmModal } from "../components/ConfirmModal";
+import { JiraContextCard } from "../components/JiraContextCard";
 import { StatusLabel, TriggerLabel, VerdictLabel } from "../components/Labels";
 import { Markdown } from "../components/Markdown";
 import { Empty, LoadError, Loading } from "../components/States";
@@ -232,6 +233,8 @@ export function ReviewDetailPage() {
             </CardBody>
           </Card>
         )}
+
+        <JiraContextCard review={r} />
 
         <Card>
           <CardTitle>Review</CardTitle>

@@ -14,6 +14,7 @@ import { AgentsPage } from "./pages/admin/AgentsPage";
 import { CredentialsPage } from "./pages/admin/CredentialsPage";
 import { RepositoriesPage } from "./pages/admin/RepositoriesPage";
 import { GitHostsPage } from "./pages/admin/GitHostsPage";
+import { JiraSitesPage } from "./pages/admin/JiraSitesPage";
 import { NotificationsPage } from "./pages/admin/NotificationsPage";
 import { SettingsPage } from "./pages/admin/SettingsPage";
 import { AuditPage } from "./pages/admin/AuditPage";
@@ -59,6 +60,7 @@ export function AppRoutes() {
             ["credentials", <CredentialsPage />],
             ["repositories", <RepositoriesPage />],
             ["git-hosts", <GitHostsPage />],
+            ["jira", <JiraSitesPage />],
             ["notifications", <NotificationsPage />],
             ["settings", <SettingsPage />],
             ["api-tokens", <ApiTokensPage />],

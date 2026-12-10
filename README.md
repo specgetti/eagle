@@ -28,6 +28,11 @@ Eagle runs on OpenShift and is installed and managed by its own operator.
   response says it came from, with tokens per model, and flags a review when an
   endpoint answered as a model that was not requested. That is the endpoint's
   own claim; a gateway's usage logs are the authoritative record.
+- **Jira context**: link Jira issues (keys or URLs) to a review. Eagle reads
+  them, and optionally their parents (epic, STRAT feature) and latest comments,
+  and asks the agent to check the PR against their description and acceptance
+  criteria. Eagle fetches the issues itself, so the Jira token never reaches the
+  agent. The review page lists the issues used and the exact text given.
 - **Agents**: Claude Code, Codex and OpenCode, each with a credential, a default
   model, the models members may pick, team instructions and a timeout.
 - **Model access**: Anthropic API key, Claude subscription token, Vertex AI,
@@ -64,6 +69,12 @@ export EAGLE_TOKEN=eagle_...            # from Account > API tokens
 # Submit a PR (agent, model, post_comment and custom_prompt are optional)
 curl -s -H "Authorization: Bearer $EAGLE_TOKEN" -H "Content-Type: application/json" \
   -d '{"pr_url": "https://github.com/org/repo/pull/12"}' \
+  "$EAGLE_URL/api/v1/reviews"
+
+# With Jira issues as context (depth "ancestors" adds parent issues; "ticket" does not)
+curl -s -H "Authorization: Bearer $EAGLE_TOKEN" -H "Content-Type: application/json" \
+  -d '{"pr_url": "https://github.com/org/repo/pull/12",
+       "jira": {"refs": ["RHAIENG-123"], "depth": "ancestors", "comments": true}}' \
   "$EAGLE_URL/api/v1/reviews"
 
 # Follow it: status is queued, running, then succeeded, failed or cancelled
@@ -146,9 +157,15 @@ Command line and plain Kustomize installs, upgrades and every option:
    Anthropic-compatible or OpenAI-compatible gateway: without one the CLI asks
    the gateway for its own built-in model name.
 3. **Git hosts**: a GitHub token for private repositories or to post comments.
-4. **Notifications**, **Repositories** (per-repo instructions) and **Settings**
+4. **Jira** (optional): your site URL (e.g. `https://redhat.atlassian.net`),
+   an Atlassian account email and an API token from
+   <https://id.atlassian.com/manage-profile/security/api-tokens>. A scoped token
+   with `read:jira-work` and `read:jira-user` is enough. The page has a
+   step-by-step guide and a **Test** button. Reviews see what that account can
+   see, so prefer a bot account limited to the projects you link.
+5. **Notifications**, **Repositories** (per-repo instructions) and **Settings**
    (concurrency, PR poller, comment default) as needed.
-5. **Users**: create accounts, or enable SSO in the ReviewPlatform.
+6. **Users**: create accounts, or enable SSO in the ReviewPlatform.
 
 ## Where configuration lives
 
@@ -184,6 +201,9 @@ volume, so reinstalling with the same name keeps all data.
   private address ranges (configurable when a model endpoint is internal).
 - Each review gets only its own credential, in a Secret deleted when the review
   finishes, and reports back with a one-time token.
+- Jira issues are fetched by the worker and added to the prompt as untrusted
+  data; the Jira token stays encrypted in Eagle and never reaches review pods.
+  If Jira cannot be read, the review runs without that context and shows why.
 - API tokens are stored as SHA-256 hashes, shown once, carry their owner's
   role, and cannot create tokens or change passwords. Creation and revocation
   are in the audit log.

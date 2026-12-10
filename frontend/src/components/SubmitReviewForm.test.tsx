@@ -165,3 +165,44 @@ describe("SubmitReviewForm", () => {
     expect(await screen.findByText("Not a pull request URL")).toBeInTheDocument();
   });
 });
+
+describe("SubmitReviewForm Jira issues", () => {
+  it("is hidden when no Jira site is configured", async () => {
+    setup();
+    await screen.findByRole("option", { name: "Claude Code" });
+    expect(screen.queryByLabelText("Jira issues (optional)")).not.toBeInTheDocument();
+  });
+
+  it("sends the issues, depth and comments choice", async () => {
+    const user = userEvent.setup();
+    const { calls } = mockFetch({
+      "GET /auth/me": () => ({ status: 401, body: { detail: "Not authenticated" } }),
+      "GET /reviews/options": () => OPTIONS,
+      "GET /jira/sites": () => [{ id: 1, url: "https://acme.atlassian.net" }],
+      "POST /reviews": (call) => ({ status: 201, body: { id: 8, ...(call.body as object) } }),
+    });
+    const onSubmitted = vi.fn();
+    renderWithProviders(<SubmitReviewForm onSubmitted={onSubmitted} />);
+
+    const issues = await screen.findByLabelText("Jira issues (optional)");
+    expect(screen.getByLabelText("Jira depth")).toBeDisabled();
+    await user.type(screen.getByLabelText(/Pull request URL/), "https://github.com/org/repo/pull/4");
+    await user.type(
+      issues,
+      "RHAIENG-1, https://acme.atlassian.net/browse/RHAIENG-2\nRHAIENG-1".replace("\n", " "),
+    );
+    await user.selectOptions(screen.getByLabelText("Jira depth"), "ticket");
+    await user.click(screen.getByLabelText("Include the latest 5 comments"));
+    await user.click(screen.getByRole("button", { name: "Submit review" }));
+
+    await waitFor(() => expect(onSubmitted).toHaveBeenCalled());
+    expect(submitted(calls)[0].body).toMatchObject({
+      jira: {
+        refs: ["RHAIENG-1", "https://acme.atlassian.net/browse/RHAIENG-2"],
+        depth: "ticket",
+        comments: false,
+      },
+    });
+    expect(issues).toHaveValue("");
+  });
+});

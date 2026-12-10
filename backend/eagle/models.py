@@ -1,8 +1,8 @@
 import enum
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
-from sqlalchemy import JSON, DateTime, Enum, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, Date, DateTime, Enum, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.types import TypeDecorator
 
@@ -183,6 +183,20 @@ class GitHost(Base):
     created_at: Mapped[datetime] = _ts()
 
 
+class JiraSite(Base):
+    """A Jira Cloud site and the Atlassian account (email and API token) to read it with."""
+
+    __tablename__ = "jira_sites"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    url: Mapped[str] = mapped_column(String(512), unique=True)  # https://<site>.atlassian.net
+    email: Mapped[str] = mapped_column(String(255))
+    encrypted_token: Mapped[str] = mapped_column(Text)
+    # Entered by the admin (Atlassian does not expose it); used to warn before expiry.
+    token_expires_on: Mapped[date | None] = mapped_column(Date)
+    created_at: Mapped[datetime] = _ts()
+
+
 class NotificationChannel(Base):
     __tablename__ = "notification_channels"
 
@@ -243,6 +257,12 @@ class Review(Base):
     # Optional extra context from the submitter, appended to the review instructions.
     custom_prompt: Mapped[str | None] = mapped_column(Text)
     post_comment: Mapped[bool] = mapped_column(default=False)
+    # Jira issues the submitter linked: {"refs": [{"site_id", "key"}], "depth", "comments"}.
+    jira_request: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    # What was fetched (eagle.jira.JiraContext.summary): issues, warnings, truncated, chars.
+    jira_context: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    # The exact Jira text added to the prompt. Deferred: only the context endpoint reads it.
+    jira_context_text: Mapped[str | None] = mapped_column(Text, deferred=True)
 
     status: Mapped[ReviewStatus] = mapped_column(
         _enum(ReviewStatus), default=ReviewStatus.QUEUED, index=True

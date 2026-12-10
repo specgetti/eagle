@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
@@ -88,6 +88,54 @@ class PasswordChange(BaseModel):
 # Reviews
 
 
+# Jira context
+
+
+JiraRef = Annotated[str, Field(min_length=1, max_length=512)]
+
+
+class JiraRequestIn(BaseModel):
+    """Jira issues to give the reviewer as context: keys (PROJ-12) or issue URLs."""
+
+    refs: list[JiraRef] = Field(min_length=1, max_length=10)
+    # "ticket": only these issues; "ancestors": also their parents up to the top.
+    depth: Literal["ticket", "ancestors"] = "ancestors"
+    # Include the latest comments of the issues given (not of their parents).
+    comments: bool = True
+
+
+class JiraIssueRef(BaseModel):
+    site_id: int
+    key: str
+
+
+class JiraRequestOut(BaseModel):
+    refs: list[JiraIssueRef]
+    depth: Literal["ticket", "ancestors"]
+    comments: bool
+
+
+class JiraIssueItem(BaseModel):
+    key: str
+    url: str
+    relation: str
+    title: str | None = None
+    type: str | None = None
+    status: str | None = None
+    chars: int = 0
+
+
+class JiraContextSummary(BaseModel):
+    issues: list[JiraIssueItem] = []
+    warnings: list[str] = []
+    truncated: bool = False
+    chars: int = 0
+
+
+class JiraContextText(BaseModel):
+    text: str | None
+
+
 class ReviewCreate(BaseModel):
     pr_url: str = Field(max_length=512)
     # Omitted: repo default, then platform default.
@@ -97,6 +145,7 @@ class ReviewCreate(BaseModel):
     custom_prompt: str | None = Field(default=None, max_length=CUSTOM_PROMPT_MAX_LENGTH)
     # Omitted: repo setting, then platform default.
     post_comment: bool | None = None
+    jira: JiraRequestIn | None = None
 
     @field_validator("custom_prompt")
     @classmethod
@@ -140,6 +189,8 @@ class ReviewOut(ORM):
     reported_model: str | None = None
     model_report: ModelReport | None = None
     post_comment: bool
+    jira_request: JiraRequestOut | None = None
+    jira_context: JiraContextSummary | None = None
     status: ReviewStatus
     summary: str | None
     verdict: str | None
@@ -320,6 +371,46 @@ class GitHostOut(BaseModel):
     api_url: str
     has_token: bool
     created_at: datetime
+
+
+class JiraSiteIn(BaseModel):
+    # Any Jira address works; only https://<host> is kept.
+    url: str = Field(min_length=8, max_length=512)
+    email: str = Field(min_length=3, max_length=255, pattern=r"^[^@\s]+@[^@\s]+$")
+    # Required when adding a site; omitted on update keeps the stored token.
+    token: str | None = Field(default=None, min_length=1, max_length=2000)
+    token_expires_on: date | None = None
+
+
+class JiraSiteOut(ORM):
+    id: int
+    url: str
+    email: str
+    token_expires_on: date | None
+    created_at: datetime
+
+
+class JiraSitePublic(ORM):
+    """What any signed-in user may know about a site: enough to show the Jira field."""
+
+    id: int
+    url: str
+
+
+class JiraSiteTestIn(BaseModel):
+    # Optional issue to read, to check the account can see the projects you need.
+    issue_key: str | None = Field(default=None, max_length=512)
+
+
+class JiraSiteTestOut(BaseModel):
+    account: str
+    # "site" (classic token, the site URL) or "gateway" (scoped token, api.atlassian.com).
+    api: Literal["site", "gateway"]
+    # Custom fields found on the site, by our name for them.
+    fields: dict[str, str | None]
+    issue_key: str | None = None
+    issue_title: str | None = None
+    issue_error: str | None = None
 
 
 # Notifications

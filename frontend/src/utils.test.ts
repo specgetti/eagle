@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   formatTokens,
+  splitJiraRefs,
+  tokenExpiry,
   fromTriState,
   modelText,
   modelTokensText,
@@ -53,5 +55,29 @@ describe("utils", () => {
 
   it("splits comma lists", () => {
     expect(splitList(" a@x.com, ,b@x.com,")).toEqual(["a@x.com", "b@x.com"]);
+  });
+});
+
+describe("tokenExpiry", () => {
+  const now = new Date(2026, 11, 10, 15, 30); // 10 Dec 2026, afternoon
+  it.each([
+    [null, "unknown", null],
+    ["garbage", "unknown", null],
+    ["2026-12-09", "expired", -1],
+    ["2026-12-10", "soon", 0],
+    ["2026-12-24", "soon", 14],
+    ["2026-12-25", "ok", 15],
+  ])("%s -> %s", (date, state, days) => {
+    expect(tokenExpiry(date, now)).toEqual({ state, days });
+  });
+});
+
+describe("splitJiraRefs", () => {
+  it("splits on commas, spaces and new lines, and drops repeats", () => {
+    expect(splitJiraRefs(" A-1,B-2\n A-1  https://x.atlassian.net/browse/C-3 ,")).toEqual([
+      "A-1",
+      "B-2",
+      "https://x.atlassian.net/browse/C-3",
+    ]);
   });
 });
